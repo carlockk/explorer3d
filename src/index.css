@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #000000;
+  color: white;
+}
+
+canvas {
+  display: block;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+.terminal-prompt::after {
+  content: '_';
+  animation: blink 1s step-end infinite;
+  color: #00ffcc;
+  margin-left: 4px;
+  font-weight: bold;
+}
