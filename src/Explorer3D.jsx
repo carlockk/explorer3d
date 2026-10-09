@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Search, ArrowLeft, Loader2 } from 'lucide-react';
+import { Search, ArrowLeft, ChevronRight, Folder, HardDrive, Home, Loader2 } from 'lucide-react';
 
 // ==========================================
 // OPTIMIZACIÓN Y RECURSOS (POOLING)
@@ -12,8 +12,8 @@ const excelTex = loader.load('excel.png');
 const pptTex = loader.load('pptx.png');
 const appTex = loader.load('app.png');
 
-const folderGeo = new THREE.PlaneGeometry(4, 4);
-const fileGeo = new THREE.PlaneGeometry(3.5, 4);
+const folderGeo = new THREE.PlaneGeometry(6, 6);
+const fileGeo = new THREE.PlaneGeometry(5.5, 6);
 
 const folderMat = new THREE.MeshStandardMaterial({ 
     map: folderTexture, 
@@ -60,7 +60,7 @@ const createTextLabel = (text) => {
     const texture = new THREE.CanvasTexture(canvas);
     const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
     const sprite = new THREE.Sprite(material);
-    sprite.scale.set(10, 2.5, 1);
+    sprite.scale.set(11, 2.75, 1);
     sprite.userData = { isLabel: true, texture, material };
     return sprite;
 };
@@ -71,13 +71,19 @@ const Explorer3D = () => {
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
     const [stats, setStats] = useState({ folders: 0, files: 0 });
+    const [navigationRoots, setNavigationRoots] = useState({ quickAccess: [], drives: [] });
+    const [expandedPaths, setExpandedPaths] = useState({});
+    const [treeChildren, setTreeChildren] = useState({});
+    const [treeLoading, setTreeLoading] = useState({});
+    const treeChildrenRef = useRef({});
+    const loadIdRef = useRef(0);
 
     const sceneRef = useRef(new THREE.Scene());
     const cameraRef = useRef(new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 3000));
     const rendererRef = useRef(null);
     const objectsRef = useRef([]);
     const stateRef = useRef({
-        cameraZ: 20, cameraX: 0, cameraY: 0,
+        cameraZ: 30, cameraX: 0, cameraY: 0,
         yaw: 0, pitch: 0,
         targetZ: 0, targetX: 0,
         mouseMove: { x: 0, y: 0 },
@@ -90,10 +96,13 @@ const Explorer3D = () => {
     });
 
     const loadFolder = async (path) => {
+        const loadId = ++loadIdRef.current;
         setLoading(true);
         resetCamera();
         const data = await window.api.readDir(path);
+        if (loadId !== loadIdRef.current) return;
         setCurrentPath(path);
+        setSearchTerm('');
         setStats({
             folders: data.filter(i => i.isDirectory).length,
             files: data.filter(i => !i.isDirectory).length
@@ -104,16 +113,54 @@ const Explorer3D = () => {
 
     const resetCamera = () => {
         const state = stateRef.current;
-        state.cameraZ = 20;
+        state.cameraZ = 30;
         state.cameraX = 0;
         state.cameraY = 0;
         state.yaw = 0;
         state.pitch = 0;
         state.isAnimating = false;
+        state.targetFolder = null;
+        state.hoveredObject = null;
         if (cameraRef.current) {
-            cameraRef.current.position.set(0, 0, 20);
+            cameraRef.current.position.set(0, 0, 30);
             cameraRef.current.rotation.set(0, 0, 0);
         }
+    };
+
+    const toggleTree = async (folderPath) => {
+        if (expandedPaths[folderPath]) {
+            setExpandedPaths(previous => ({ ...previous, [folderPath]: false }));
+            return;
+        }
+        setExpandedPaths(previous => ({ ...previous, [folderPath]: true }));
+        if (treeChildrenRef.current[folderPath]) return;
+        setTreeLoading(previous => ({ ...previous, [folderPath]: true }));
+        const children = (await window.api.readDir(folderPath))
+            .filter(item => item.isDirectory)
+            .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+        treeChildrenRef.current[folderPath] = children;
+        setTreeChildren(previous => ({ ...previous, [folderPath]: children }));
+        setTreeLoading(previous => ({ ...previous, [folderPath]: false }));
+    };
+
+    const renderTreeNode = (item, depth = 0, kind = 'folder') => {
+        const expanded = !!expandedPaths[item.path];
+        const children = treeChildren[item.path] || [];
+        const Icon = kind === 'drive' ? HardDrive : kind === 'home' ? Home : Folder;
+        return (
+            <React.Fragment key={`${kind}-${item.path}`}>
+                <div className={`tree-node ${currentPath === item.path ? 'tree-node-active' : ''}`} style={{ paddingLeft: `${10 + depth * 16}px` }}>
+                    <button className="tree-expand" onClick={() => toggleTree(item.path)} aria-label={`${expanded ? 'Contraer' : 'Expandir'} ${item.name}`} title={expanded ? 'Contraer' : 'Expandir'}>
+                        {treeLoading[item.path] ? <Loader2 size={13} className="animate-spin" /> : <ChevronRight size={14} className={expanded ? 'tree-chevron-open' : ''} />}
+                    </button>
+                    <button className="tree-link" onClick={() => loadFolder(item.path)} title={item.path}>
+                        <Icon size={16} className="tree-icon" />
+                        <span>{item.name}</span>
+                    </button>
+                </div>
+                {expanded && children.map(child => renderTreeNode(child, depth + 1))}
+            </React.Fragment>
+        );
     };
 
     const clearScene = () => {
@@ -136,9 +183,10 @@ const Explorer3D = () => {
     const create3DObjects = (items) => {
         clearScene();
         items.forEach((item, index) => {
-            const column = (index % 5) - 2;
-            const x = column * 25;
-            const z = Math.floor(index / 5) * 25;
+            const columns = containerRef.current?.clientWidth < 1050 ? 3 : 5;
+            const column = (index % columns) - Math.floor(columns / 2);
+            const x = column * 17;
+            const z = Math.floor(index / columns) * 20;
             const y = 0;
 
             let mesh;
@@ -190,7 +238,7 @@ const Explorer3D = () => {
             mesh.position.set(x, y, -z);
             mesh.userData = { ...item };
             const label = createTextLabel(item.name);
-            label.position.set(0, -3.5, 0.2); 
+            label.position.set(0, -5, 0.2);
             mesh.add(label);
             sceneRef.current.add(mesh);
             objectsRef.current.push(mesh);
@@ -198,8 +246,10 @@ const Explorer3D = () => {
     };
 
     useEffect(() => {
+        let active = true;
+        let animationFrame;
         const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setSize(containerRef.current.clientWidth, containerRef.current.clientHeight);
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
         renderer.setClearColor(0x000000, 1);
         sceneRef.current.background = new THREE.Color(0x000000);
@@ -209,7 +259,8 @@ const Explorer3D = () => {
         containerRef.current.appendChild(renderer.domElement);
         rendererRef.current = renderer;
 
-        cameraRef.current.fov = 85;
+        cameraRef.current.fov = 65;
+        cameraRef.current.aspect = containerRef.current.clientWidth / containerRef.current.clientHeight;
         cameraRef.current.updateProjectionMatrix();
 
         const ambient = new THREE.AmbientLight(0xffffff, 1.2);
@@ -237,6 +288,8 @@ const Explorer3D = () => {
         const onMouseMove = (e) => {
             const state = stateRef.current;
             const now = performance.now();
+            const rect = renderer.domElement.getBoundingClientRect();
+            const insideCanvas = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
             if (state.isRightMouseDown) {
                 const deltaX = e.clientX - state.lastMousePos.x;
                 const deltaY = e.clientY - state.lastMousePos.y;
@@ -251,11 +304,17 @@ const Explorer3D = () => {
                 state.lastMousePos = { x: e.clientX, y: e.clientY };
                 return; 
             }
-            state.mouseMove = { x: (e.clientX / window.innerWidth - 0.5) * 6, y: (e.clientY / window.innerHeight - 0.5) * 3 };
+            if (!insideCanvas) {
+                if (state.hoveredObject) resetHover(state.hoveredObject);
+                state.hoveredObject = null;
+                state.mouseMove = { x: 0, y: 0 };
+                return;
+            }
+            state.mouseMove = { x: ((e.clientX - rect.left) / rect.width - 0.5) * 6, y: ((e.clientY - rect.top) / rect.height - 0.5) * 3 };
             if (now - state.lastRaycast > 50) {
                 state.lastRaycast = now;
-                mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
-                mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+                mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
                 raycaster.setFromCamera(mouse, cameraRef.current);
                 const intersects = raycaster.intersectObjects(objectsRef.current, true);
                 if (intersects.length > 0) {
@@ -274,20 +333,20 @@ const Explorer3D = () => {
         };
 
         const applyHover = (obj) => {
-            obj.scale.set(1.2, 1.2, 1.2);
+            obj.scale.set(1.12, 1.12, 1.12);
             const label = obj.children.find(c => c.userData?.isLabel);
             if (label) label.scale.set(12, 3, 1);
         };
         const resetHover = (obj) => {
             obj.scale.set(1, 1, 1);
             const label = obj.children.find(c => c.userData?.isLabel);
-            if (label) label.scale.set(10, 2.5, 1);
+            if (label) label.scale.set(11, 2.75, 1);
         };
         const onWheel = (e) => { if (!stateRef.current.isAnimating) stateRef.current.cameraZ += e.deltaY * 0.05; };
-        const handleResize = () => { renderer.setSize(window.innerWidth, window.innerHeight); cameraRef.current.aspect = window.innerWidth / window.innerHeight; cameraRef.current.updateProjectionMatrix(); };
-        const onMouseDown = (e) => { if (e.button === 2) { stateRef.current.isRightMouseDown = true; stateRef.current.lastMousePos = { x: e.clientX, y: e.clientY }; } };
+        const handleResize = () => { renderer.setSize(containerRef.current.clientWidth, containerRef.current.clientHeight); cameraRef.current.aspect = containerRef.current.clientWidth / containerRef.current.clientHeight; cameraRef.current.updateProjectionMatrix(); };
+        const onMouseDown = (e) => { if (e.button === 2 && renderer.domElement.contains(e.target)) { stateRef.current.isRightMouseDown = true; stateRef.current.lastMousePos = { x: e.clientX, y: e.clientY }; } };
         const onMouseUp = (e) => { if (e.button === 2) stateRef.current.isRightMouseDown = false; };
-        const onContextMenu = (e) => e.preventDefault();
+        const onContextMenu = (e) => { if (renderer.domElement.contains(e.target)) e.preventDefault(); };
         const onKeyDown = (e) => stateRef.current.keys[e.key] = true;
         const onKeyUp = (e) => stateRef.current.keys[e.key] = false;
 
@@ -295,13 +354,13 @@ const Explorer3D = () => {
         window.addEventListener('mousedown', onMouseDown);
         window.addEventListener('mouseup', onMouseUp);
         window.addEventListener('contextmenu', onContextMenu);
-        window.addEventListener('wheel', onWheel);
+        renderer.domElement.addEventListener('wheel', onWheel);
         window.addEventListener('mousemove', onMouseMove);
         window.addEventListener('keydown', onKeyDown);
         window.addEventListener('keyup', onKeyUp);
 
         const animate = () => {
-            requestAnimationFrame(animate);
+            animationFrame = requestAnimationFrame(animate);
             const state = stateRef.current;
             cameraRef.current.position.x += (state.cameraX + (state.isRightMouseDown ? 0 : state.mouseMove.x) - cameraRef.current.position.x) * 0.1;
             cameraRef.current.position.y += (state.cameraY + (state.isRightMouseDown ? 0 : -state.mouseMove.y) - cameraRef.current.position.y) * 0.1;
@@ -324,18 +383,23 @@ const Explorer3D = () => {
             renderer.render(sceneRef.current, cameraRef.current);
         };
         animate();
-        window.api.getHomePath().then(home => loadFolder(home));
+        window.api.getNavigationRoots().then(roots => { if (active) setNavigationRoots(roots); });
+        window.api.getHomePath().then(home => { if (active) loadFolder(home); });
         return () => {
+            active = false;
+            loadIdRef.current += 1;
+            cancelAnimationFrame(animationFrame);
             window.removeEventListener('resize', handleResize);
             window.removeEventListener('mousedown', onMouseDown);
             window.removeEventListener('mouseup', onMouseUp);
             window.removeEventListener('contextmenu', onContextMenu);
-            window.removeEventListener('wheel', onWheel);
+            renderer.domElement.removeEventListener('wheel', onWheel);
             window.removeEventListener('mousemove', onMouseMove);
             window.removeEventListener('keydown', onKeyDown);
             window.removeEventListener('keyup', onKeyUp);
             clearScene();
             renderer.dispose();
+            renderer.domElement.remove();
         };
     }, []);
 
@@ -346,14 +410,15 @@ const Explorer3D = () => {
         const found = objectsRef.current.find(obj => obj.userData?.name?.toLowerCase().includes(query));
         if (found) {
             const state = stateRef.current;
-            state.isAnimating = true; state.isSearchJump = true; state.targetZ = found.position.z + 10; state.targetX = found.position.x;
+            state.isAnimating = true; state.isSearchJump = true; state.targetFolder = null; state.targetZ = found.position.z + 10; state.targetX = found.position.x;
         }
     };
 
     const handleMouseClick = (event) => {
         if (stateRef.current.isAnimating || stateRef.current.isRightMouseDown) return;
+        const rect = rendererRef.current.domElement.getBoundingClientRect();
         const raycaster = new THREE.Raycaster();
-        const mouse = new THREE.Vector2((event.clientX / window.innerWidth) * 2 - 1, -(event.clientY / window.innerHeight) * 2 + 1);
+        const mouse = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
         raycaster.setFromCamera(mouse, cameraRef.current);
         const intersects = raycaster.intersectObjects(objectsRef.current, true);
         if (intersects.length > 0) {
@@ -370,56 +435,39 @@ const Explorer3D = () => {
     };
 
     return (
-        <div className="w-screen h-screen relative bg-black overflow-hidden text-white font-sans selection:bg-cyber-cyan selection:text-black">
-            <div ref={containerRef} onClick={handleMouseClick} className="absolute inset-0 cursor-crosshair" />
-            <div className="absolute top-0 left-0 w-full p-8 flex justify-between items-start pointer-events-none z-10">
-                <div className="flex flex-col gap-6 pointer-events-auto">
-                    <div className="bg-black/60 backdrop-blur-2xl border border-white/5 p-6 rounded-3xl shadow-[0_30px_60px_rgba(0,0,0,0.8)]">
-                        <div className="flex items-center gap-4 mb-6">
-                            <div className="w-2.5 h-2.5 bg-cyber-cyan rounded-full animate-pulse shadow-[0_0_15px_#00ffcc]" />
-                            <h1 className="font-black text-xs tracking-[0.3em] uppercase opacity-70">File System Interface</h1>
-                        </div>
-                        <div className="relative group mb-6 flex items-center">
-                            <Search className="absolute left-4 text-white/20 group-focus-within:text-cyber-cyan transition-colors" size={20} />
-                            <div className="relative flex items-center w-full">
-                                <input 
-                                    type="text" placeholder="BUSCAR ARCHIVOS..." value={searchTerm} onChange={handleSearch}
-                                    className="bg-white/[0.03] border border-white/10 rounded-2xl py-4 pl-12 pr-10 w-80 text-xs font-bold tracking-widest focus:outline-none focus:border-cyber-cyan/30 focus:bg-white/[0.07] transition-all pointer-events-auto placeholder:text-white/10 uppercase"
-                                />
-                                <span className="absolute right-4 terminal-prompt pointer-events-none" />
-                            </div>
-                        </div>
-                        <div className="flex gap-6 opacity-40 text-[9px] font-black uppercase tracking-[0.2em]">
-                            <div className="flex flex-col"><span className="text-cyber-cyan mb-1">Directorios</span><span className="text-lg text-white">{stats.folders}</span></div>
-                            <div className="flex flex-col"><span className="text-cyber-pink mb-1">Nodos_Datos</span><span className="text-lg text-white">{stats.files}</span></div>
-                        </div>
-                    </div>
-                    <button 
+        <div className="explorer-shell text-white font-sans selection:bg-cyber-cyan selection:text-black">
+            <aside className="explorer-sidebar">
+                <div className="sidebar-heading"><Folder size={19} /> Explorador 3D</div>
+                <div className="sidebar-section-label">Acceso rápido</div>
+                {navigationRoots.quickAccess.map(item => renderTreeNode(item, 0, item.name === 'Inicio' ? 'home' : 'folder'))}
+                <div className="sidebar-section-label sidebar-section-divider">Este equipo</div>
+                {navigationRoots.drives.map(item => renderTreeNode(item, 0, 'drive'))}
+            </aside>
+            <main className="explorer-main">
+                <div ref={containerRef} onClick={handleMouseClick} className="scene-container cursor-crosshair" />
+                <header className="explorer-toolbar">
+                    <button
                         onClick={async () => {
                             const parent = await window.api.getParentPath(currentPath);
                             if (parent) loadFolder(parent);
                         }}
-                        className="bg-white/[0.03] hover:bg-cyber-pink border border-white/10 text-white px-8 py-4 rounded-2xl font-black text-[9px] tracking-[0.2em] uppercase transition-all flex items-center gap-4 w-fit shadow-2xl active:scale-95 hover:border-cyber-pink/50"
-                    >
-                        <ArrowLeft size={16} /> Subir Directorio
-                    </button>
-                </div>
-
-                <div className="bg-black/20 backdrop-blur-md p-6 rounded-3xl border border-white/5 text-[9px] font-mono text-white/40 leading-relaxed text-right tracking-[0.15em] uppercase pointer-events-auto">
-                    <div className="text-cyber-cyan/60 mb-2 tracking-[0.3em]">— CONTROLES_SISTEMA —</div>
-                    RUEDA / FLECHAS : NAVEGAR_Z<br/>
-                    CLICK_DER + ARRASTRE : DESPLAZAR_VISTA<br/>
-                    CTRL + CLICK_DER : ROTACIÓN_360<br/>
-                    CLICK_IZQ : INTERACTUAR_DATOS<br/>
-                    <div className="mt-2 opacity-20 italic">v3.1.2_FIX_BUILD</div>
-                </div>
-            </div>
-            {loading && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/95 backdrop-blur-xl pointer-events-none z-50">
-                    <div className="w-16 h-16 border-t-2 border-cyber-cyan rounded-full animate-spin mb-8 shadow-[0_0_30px_rgba(0,255,204,0.3)]" />
-                    <div className="text-cyber-cyan font-black text-xs tracking-[1em] uppercase animate-pulse">Initializing Data Stream...</div>
-                </div>
-            )}
+                        className="toolbar-back" title="Subir directorio" aria-label="Subir directorio"
+                    ><ArrowLeft size={18} /></button>
+                    <div className="toolbar-location" title={currentPath}>{currentPath || 'Cargando...'}</div>
+                    <div className="toolbar-search">
+                        <Search size={17} />
+                        <input type="text" placeholder="Buscar en esta carpeta" value={searchTerm} onChange={handleSearch} />
+                    </div>
+                </header>
+                <div className="scene-stats">{stats.folders} carpetas · {stats.files} archivos</div>
+                <div className="scene-controls">Rueda o flechas: avanzar · Clic derecho: mover vista · Ctrl + clic derecho: girar</div>
+                {loading && (
+                    <div className="scene-loading">
+                        <Loader2 size={32} className="animate-spin text-cyber-cyan" />
+                        <span>Cargando carpeta...</span>
+                    </div>
+                )}
+            </main>
         </div>
     );
 };
